@@ -130,7 +130,10 @@ impl Process {
                         self.service.name,
                         pid
                     );
-                    duct::cmd!(
+                    // Capture stdout/stderr and route them to the log: letting
+                    // TASKKILL inherit our stdio would write straight to the
+                    // terminal, which garbles the TUI's command field on Windows.
+                    let output = duct::cmd!(
                         "cmd.exe",
                         "/C",
                         "TASKKILL",
@@ -139,7 +142,22 @@ impl Process {
                         pid.to_string(),
                         "/T"
                     )
+                    .stderr_to_stdout()
+                    .stdout_capture()
+                    .unchecked()
                     .run()?;
+                    for line in String::from_utf8_lossy(&output.stdout).lines() {
+                        let line = line.trim();
+                        if !line.is_empty() {
+                            log::info!(" >>> {}: {}", self.service.name, line);
+                        }
+                    }
+                    if !output.status.success() {
+                        return Err(ProcessError::IOError(std::io::Error::other(format!(
+                            "TASKKILL exited with {}",
+                            output.status
+                        ))));
+                    }
                 }
             }
 
