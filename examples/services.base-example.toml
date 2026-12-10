@@ -1,0 +1,27 @@
+# Base config that services.extends-example.toml extends.
+# Everything defined here acts as a default; the extending config can
+# overwrite hash map entries (`vars`, `env`), override scalar fields,
+# and merge services by name.
+
+wait = 500
+
+[vars]
+project_dir = "."
+shell = "cmd.exe"
+
+[env]
+APP_ENV = "development"
+
+[hooks]
+prepare = "{{ shell }} /C 'echo Preparing...'"
+
+[[services]]
+name = "hello-world"
+cmd = "{{ shell }} /C 'echo Hello, world!'"
+tags = ["demo"]
+
+[[services]]
+name = "good-bye"
+cmd = "{{ shell }} /C 'echo Good bye!'"
+tags = ["demo"]
+depends = ["hello-world"]

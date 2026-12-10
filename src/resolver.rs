@@ -145,7 +145,7 @@ fn build_service(name: &str, dependencies: Vec<&str>, state: Option<ServiceState
     use crate::config::Command;
     Service {
         name: name.to_string(),
-        cmd: Command::String("sh -c ':'".to_string()),
+        cmd: Some(Command::String("sh -c ':'".to_string())),
         pwd: None,
         cond: None,
         env: None,

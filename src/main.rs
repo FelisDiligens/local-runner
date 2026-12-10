@@ -173,7 +173,7 @@ fn main() -> ExitCode {
     if let Some(ref env) = config.env {
         log::info!("Setting global environment variables:");
         for (key, val) in env {
-            let val = if config.disable_env_interpolation {
+            let val = if config.disable_env_interpolation.unwrap_or(false) {
                 val.to_string()
             } else {
                 utils::expand_env_vars(val)

@@ -8,6 +8,10 @@ pub enum ConfigError {
     IOError(#[from] io::Error),
     #[error("couldn't parse TOML file")]
     ParseError(#[from] toml::de::Error),
+    #[error("cyclic 'extends' detected involving '{0}'")]
+    CyclicExtends(String),
+    #[error("service '{0}' has no command (missing 'cmd')")]
+    MissingCommand(String),
 }
 
 #[derive(Error, Debug)]

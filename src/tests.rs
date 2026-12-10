@@ -241,3 +241,230 @@ fn test_cursor_multibyte_char_boundaries() {
     app.backspace();
     assert_eq!(app.input, "héllo");
 }
+
+fn test_service(name: &str) -> config::Service {
+    config::Service {
+        name: name.to_string(),
+        cmd: Some(config::Command::String("echo hi".to_string())),
+        pwd: None,
+        cond: None,
+        env: None,
+        required: None,
+        restart: None,
+        wait: None,
+        create_window: None,
+        state: None,
+        tags: None,
+        depends: None,
+    }
+}
+
+fn test_config() -> config::Config {
+    config::Config {
+        wait: None,
+        services: vec![],
+        hooks: None,
+        env: None,
+        vars: None,
+        extends: None,
+        use_taskkill: None,
+        disable_env_interpolation: None,
+        disable_var_substitution: None,
+    }
+}
+
+#[test]
+fn test_merge_hashmaps_child_wins() {
+    let mut child = test_config();
+    let mut base = test_config();
+    child
+        .env
+        .get_or_insert_with(HashMap::new)
+        .insert("A".to_string(), "child".to_string());
+    child
+        .env
+        .get_or_insert_with(HashMap::new)
+        .insert("B".to_string(), "child".to_string());
+    base.env = Some(HashMap::from([
+        ("A".to_string(), "base".to_string()),
+        ("C".to_string(), "base".to_string()),
+    ]));
+    base.vars = Some(HashMap::from([("v".to_string(), "base".to_string())]));
+
+    child.merge_over(base);
+
+    let env = child.env.unwrap();
+    assert_eq!(env.get("A").unwrap(), "child");
+    assert_eq!(env.get("B").unwrap(), "child");
+    assert_eq!(env.get("C").unwrap(), "base");
+    assert_eq!(child.vars.unwrap().get("v").unwrap(), "base");
+}
+
+#[test]
+fn test_merge_services_by_name_keeps_base_position() {
+    let mut child = test_config();
+    let mut base = test_config();
+    base.services = vec![test_service("a"), test_service("b")];
+    let mut child_b = test_service("b");
+    child_b.wait = Some(123);
+    child.services = vec![child_b, test_service("c")];
+
+    child.merge_over(base);
+
+    let names: Vec<&str> = child.services.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c"]);
+    // merged service kept base position and got the child's field
+    assert_eq!(child.services[1].wait, Some(123));
+    // untouched service inherited nothing
+    assert_eq!(child.services[0].wait, None);
+}
+
+#[test]
+fn test_merge_service_tags_and_depends_deduplicated() {
+    let mut child = test_service("s");
+    let mut base = test_service("s");
+    base.tags = Some(vec!["x".to_string(), "y".to_string()]);
+    base.depends = Some(vec!["d1".to_string()]);
+    child.tags = Some(vec!["y".to_string(), "z".to_string()]);
+    child.depends = Some(vec!["d2".to_string(), "d1".to_string()]);
+
+    child.merge_over(base);
+
+    // base entries first, then child-only entries, deduplicated
+    assert_eq!(child.tags.unwrap(), ["x", "y", "z"]);
+    assert_eq!(child.depends.unwrap(), ["d1", "d2"]);
+}
+
+#[test]
+fn test_merge_service_scalar_fields_child_wins() {
+    let mut child = test_service("s");
+    let mut base = test_service("s");
+    base.wait = Some(1000);
+    base.required = Some(true);
+    child.wait = Some(5);
+
+    child.merge_over(base);
+
+    assert_eq!(child.wait, Some(5));
+    assert_eq!(child.required, Some(true));
+}
+
+#[test]
+fn test_load_config_extends_merges_and_resolves_relative_path() {
+    let dir = env::temp_dir().join(format!("local-runner-test-{}", std::process::id()));
+    let subdir = dir.join("sub");
+    fs::create_dir_all(&subdir).unwrap();
+    fs::write(
+        dir.join("base.toml"),
+        r#"
+wait = 500
+vars = { "a" = "base", "b" = "base" }
+[[services]]
+name = "svc"
+cmd = "echo base"
+tags = ["t1"]
+"#,
+    )
+    .unwrap();
+    // child lives in a subdirectory; extends is relative to the child's own path
+    fs::write(
+        subdir.join("child.toml"),
+        r#"
+extends = "../base.toml"
+vars = { "b" = "child" }
+[[services]]
+name = "svc"
+cmd = "echo child"
+tags = ["t2"]
+"#,
+    )
+    .unwrap();
+
+    let config = config::load_config(subdir.join("child.toml").to_str().unwrap()).unwrap();
+
+    assert_eq!(config.wait, Some(500));
+    assert_eq!(config.vars.as_ref().unwrap().get("a").unwrap(), "base");
+    assert_eq!(config.vars.as_ref().unwrap().get("b").unwrap(), "child");
+    assert_eq!(config.services.len(), 1);
+    assert_eq!(
+        config.services[0].cmd.as_ref().unwrap().parse().unwrap(),
+        vec!["echo", "child"]
+    );
+    assert_eq!(config.services[0].tags.as_ref().unwrap(), &["t1", "t2"]);
+    // extends is consumed by the loader
+    assert!(config.extends.is_none());
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn test_load_config_cyclic_extends_errors() {
+    let dir = env::temp_dir().join(format!("local-runner-test-cyclic-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.toml"), "extends = \"b.toml\"\n").unwrap();
+    fs::write(dir.join("b.toml"), "extends = \"a.toml\"\n").unwrap();
+
+    let result = config::load_config(dir.join("a.toml").to_str().unwrap());
+    assert!(matches!(
+        result,
+        Err(error::ConfigError::CyclicExtends(_))
+    ));
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn test_merge_bool_flags_explicit_false_in_child_wins() {
+    let mut child = test_config();
+    let mut base = test_config();
+    base.use_taskkill = Some(true);
+    base.disable_env_interpolation = Some(true);
+    child.use_taskkill = Some(false);
+
+    child.merge_over(base);
+
+    assert_eq!(child.use_taskkill, Some(false));
+    assert_eq!(child.disable_env_interpolation, Some(true));
+}
+
+#[test]
+fn test_merge_service_without_cmd_inherits_base_cmd() {
+    let mut child = test_service("s");
+    child.cmd = None;
+    let mut base = test_service("s");
+    base.cmd = Some(config::Command::String("echo base".to_string()));
+    child
+        .env
+        .get_or_insert_with(HashMap::new)
+        .insert("K".to_string(), "v".to_string());
+
+    child.merge_over(base);
+
+    assert_eq!(child.cmd.unwrap().parse().unwrap(), vec!["echo", "base"]);
+    assert_eq!(child.env.unwrap().get("K").unwrap(), "v");
+}
+
+#[test]
+fn test_load_config_service_without_cmd_anywhere_errors() {
+    let dir = env::temp_dir().join(format!("local-runner-test-nocmd-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("base.toml"),
+        "[[services]]\nname = \"svc\"\ncmd = \"echo base\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("child.toml"),
+        "extends = \"base.toml\"\n[[services]]\nname = \"other\"\n",
+    )
+    .unwrap();
+
+    let result = config::load_config(dir.join("child.toml").to_str().unwrap());
+
+    assert!(matches!(
+        result,
+        Err(error::ConfigError::MissingCommand(name)) if name == "other"
+    ));
+
+    fs::remove_dir_all(&dir).unwrap();
+}

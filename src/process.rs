@@ -38,12 +38,18 @@ impl Process {
 
     pub fn spawn_mut(&mut self, config: &Config) -> Result<(), ProcessError> {
         // Parse command:
+        // SAFETY: `load_config` rejects configs where any service has no `cmd`
+        let service_cmd = self
+            .service
+            .cmd
+            .as_ref()
+            .expect("service cmd is validated in load_config");
         let cmd = if let Some(ref vars) = config.vars
-            && !config.disable_var_substitution
+            && !config.disable_var_substitution.unwrap_or(false)
         {
-            self.service.cmd.parse_with_subst(vars)
+            service_cmd.parse_with_subst(vars)
         } else {
-            self.service.cmd.parse()
+            service_cmd.parse()
         }
         .ok_or(ProcessError::CommandParse(self.service.name.clone()))?;
 
@@ -55,7 +61,7 @@ impl Process {
         // Pass environment variables to expression:
         if let Some(ref env) = self.service.env {
             for (name, val) in env {
-                if config.disable_env_interpolation {
+                if config.disable_env_interpolation.unwrap_or(false) {
                     expr = expr.env(name, val);
                 } else {
                     expr = expr.env(name, utils::expand_env_vars(val));
@@ -93,7 +99,7 @@ impl Process {
         if let Some(pwd) = self.service.pwd.as_ref() {
             // Optionally substitute variables if not disabled:
             let pwd = if let Some(ref vars) = config.vars
-                && !config.disable_var_substitution
+                && !config.disable_var_substitution.unwrap_or(false)
             {
                 utils::substitute_global_vars(pwd, vars)
             } else {

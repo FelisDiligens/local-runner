@@ -323,7 +323,7 @@ fn run_hook(
     config: &Config,
 ) -> Result<ExitStatus, ProcessError> {
     let cmd = if let Some(ref vars) = config.vars
-        && !config.disable_var_substitution
+        && !config.disable_var_substitution.unwrap_or(false)
     {
         hook.parse_with_subst(vars)
     } else {
@@ -358,7 +358,7 @@ pub fn run_condition(
     config: &Config,
 ) -> Result<ExitStatus, ProcessError> {
     let cmd = if let Some(ref vars) = config.vars
-        && !config.disable_var_substitution
+        && !config.disable_var_substitution.unwrap_or(false)
     {
         condition.parse_with_subst(vars)
     } else {
@@ -511,7 +511,7 @@ fn stop_service(state: &mut WorkerState, service_name: String) -> Result<(), Wor
         if process.service.name == service_name {
             if let ProcessState::Running(ref handle) = process.state {
                 let is_required = process.service.required.unwrap_or(false);
-                match process.kill(config.use_taskkill) {
+                match process.kill(config.use_taskkill.unwrap_or(false)) {
                     Ok(_) => {
                         let output = handle.wait()?;
                         log::info!(" >>> killed ({})", output.status);
@@ -584,7 +584,7 @@ fn kill_processes(state: &mut WorkerState) -> Result<(), ProcessError> {
     log::info!("Killing services...");
     for process in processes {
         if let ProcessState::Running(ref handle) = process.state {
-            match process.kill(config.use_taskkill) {
+            match process.kill(config.use_taskkill.unwrap_or(false)) {
                 Ok(_) => {
                     let output = handle.wait()?;
                     log::info!(" >>> {}: killed ({})", process.service.name, output.status);

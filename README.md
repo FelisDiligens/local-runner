@@ -207,6 +207,16 @@ cmd = ["{{ shell }}", "-c", ":"]
 - **Lifecycle**: Hooks run at specific points (e.g., `cleanup` runs after all services exit).
 - **Format**: Can be a string or a list of arguments (same as `cmd`).
 
+#### Extending Configs (`extends`)
+- **Syntax**: Set `extends = "path/to/base.toml"` at the top level. The path is relative to the config file that declares it. See `examples/services.extends-example.toml`.
+- **Loading**: The base config is loaded first (recursively, so the base can itself use `extends`), then the current config is merged over it. Cyclic `extends` chains are detected and abort with an error.
+- **Merge Rules**: Fields set in the extending config win over the base's.
+  - `env` and `vars` (hash maps) are merged; keys in the extending config overwrite the base's.
+  - `services` are merged by `name` (names must be unique). A service defined in both keeps the **base's position** in the list; fields set in the extending config win. Services only in the extending config are **appended at the end**.
+  - Within a merged service, `tags` and `depends` are merged and deduplicated (base entries first, then extending-only entries).
+  - Within a merged service, `cmd` may be omitted to keep the base's command (e.g. to only override its `env`). After merging, every service must have a `cmd`, otherwise loading fails with an error.
+  - `hooks` are merged per hook (`prepare`/`cleanup` individually).
+
 #### Windows-Specific Options
 - **`use_taskkill`**: Uses `TASKKILL` to force-kill processes and their children. Enable if processes don't terminate properly.
 - **`create_window`**: Creates a new console window for the process. No log file is written when enabled.

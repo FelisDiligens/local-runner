@@ -1,0 +1,33 @@
+# Example of extending another config via the `extends` field.
+# Run with: local-runner --path examples/services.extends-example.toml
+#
+# The `extends` path is relative to THIS file's directory. The base config is
+# loaded first and this config is merged over it:
+#   - `vars`/`env` hash maps are merged, keys defined here overwrite the base's
+#   - services are merged by name: a service defined in both keeps the base's
+#     position in the list, with fields set here winning; `tags` and `depends`
+#     are merged and deduplicated (base entries first)
+#   - services only defined here are appended at the end
+
+extends = "services.base-example.toml"
+
+[vars]
+# overwrites the base's "shell" only if set; here we keep the base's value
+# and add a new one
+log_level = "debug"
+
+[env]
+# overwrites the base's APP_ENV
+APP_ENV = "production"
+
+[[services]]
+# merges with the base's "hello-world": cmd is overwritten, tags are unioned
+name = "hello-world"
+cmd = "{{ shell }} /C 'echo Hello from the extending config!'"
+tags = ["extra"]
+
+[[services]]
+# only exists here, so it is appended after the base's services
+name = "extra-service"
+cmd = "{{ shell }} /C 'echo I only exist in the extending config'"
+depends = ["hello-world", "good-bye"]
